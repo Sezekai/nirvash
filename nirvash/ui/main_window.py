@@ -1,6 +1,8 @@
 """Main window: our own title bar, the rail, the pages, the log drawer, the status bar, toasts and the keys."""
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import QByteArray, QEvent, QObject, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QColor, QKeySequence, QLinearGradient, QPainter, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
@@ -120,6 +122,11 @@ class TitleBar(QWidget):
         name = QLabel(APP_NAME)
         name.setStyleSheet("font-size: 12px; font-weight: 600;")
         lay.addWidget(name)
+        self.version = QLabel(f"v{VERSION}")
+        self.version.setObjectName("faint")
+        self.version.setStyleSheet("font-size: 11px;")
+        self.version.setToolTip(f"{APP_NAME} {VERSION}. Checks for updates are in Settings > Version")
+        lay.addWidget(self.version)
         self.screen = label("", "faint")
         self.screen.setStyleSheet("font-size: 12px;")
         lay.addWidget(self.screen)
@@ -127,6 +134,11 @@ class TitleBar(QWidget):
         self.pills = QHBoxLayout()
         self.pills.setSpacing(6)
         lay.addLayout(self.pills)
+        self.update_btn = button("Update", "download", "primary")
+        self.update_btn.setFixedHeight(24)
+        self.update_btn.setStyleSheet("padding: 0 10px; font-size: 12px;")
+        self.update_btn.hide()
+        lay.addWidget(self.update_btn)
         lay.addSpacing(8)
         self.btns = []
         for name_, tip, fn in (("win_min", "Minimise", win.showMinimized), ("win_max", "Maximise", self._max),
@@ -374,6 +386,12 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(400, self._check_banners)
         QTimer.singleShot(900, self._check_models)
         QTimer.singleShot(2500, self._ask_level)
+        self._update: dict = {}
+        self._update_banner = False
+        self.title_bar.update_btn.clicked.connect(self.open_update)
+        hub.updateInfo.connect(self._update_info)
+        if self.s.get("updates.check", True) and not os.environ.get("NIRVASH_NO_UPDATE_CHECK"):
+            QTimer.singleShot(3000, self.check_updates)
         self.queue.finishedJob.connect(self._job_finished)
 
     # ---- window frame -------------------------------------------------------------
@@ -586,6 +604,42 @@ class MainWindow(QMainWindow):
         args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
         QProcess.startDetached(sys.executable, args)
         self.close()
+
+    # ---- updates ----------------------------------------------------------------------------------
+    def check_updates(self) -> None:
+        """Quietly ask GitHub for a newer version (startup). Being offline just means no answer."""
+        from ..core import updates
+        from . import workers
+        def failed(err: str) -> None:
+            _log.get("updates").info("Update check failed: %s", str(err).splitlines()[-1] if err else "no answer")
+        workers.run_bg(updates.check, done=lambda info: hub.updateInfo.emit(info), failed=failed)
+
+    def _update_info(self, info: dict) -> None:
+        self._update = info
+        tb = self.title_bar
+        if not info.get("newer"):
+            tb.update_btn.hide()
+            return
+        v = info["latest"]
+        tb.update_btn.setText(f"Update to v{v}")
+        tb.update_btn.setToolTip(f"Version {v} is out{' (' + info['published'] + ')' if info.get('published') else ''}"
+                                 f"; you have {info['current']}. Opens the download page.")
+        tb.update_btn.show()
+        if not self._update_banner and not self.banner.isVisible():
+            self._update_banner = True
+            self.show_banner("download", f"Nirvash {v} is out (you have {info['current']}). The download page "
+                             "opens in your browser; replace the App folder with the new one. Your library, "
+                             "settings and models are kept.",
+                             [("Not now", self.hide_banner), (f"Get v{v}", self.open_update)])
+
+    def open_update(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from ..core import updates
+        url = self._update.get("url") or f"{updates.RELEASES}/latest"
+        QDesktopServices.openUrl(QUrl(url))
+        if self._update_banner:
+            self.hide_banner()
 
     # ---- evening out song volume ------------------------------------------------------------
     def _job_finished(self, qj) -> None:

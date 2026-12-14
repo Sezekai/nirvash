@@ -15,6 +15,7 @@ class Hub(QObject):
     movesChanged = Signal()          # the move log changed
     themeChanged = Signal()          # the look changed (Appearance)
     editVideos = Signal(list)        # open these videos in the editor
+    updateInfo = Signal(dict)        # result of an update check (see core.updates.check)
 
 
 hub = Hub()

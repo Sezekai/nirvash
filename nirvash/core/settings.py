@@ -49,6 +49,9 @@ DEFAULTS: dict[str, Any] = {
         "itunes": True,
         "lyrics": True,
     },
+    "updates": {
+        "check": True,              # ask GitHub for a newer version at startup
+    },
     "level": {
         "auto": True,               # even out songs that are much louder or quieter than the rest
         "target": -14.0,            # loudness every song is brought towards (LUFS)

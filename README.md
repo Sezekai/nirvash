@@ -77,6 +77,14 @@ A simple, lossless-first video tool.
 
 Updating = replace the `App` folder. Nothing else is touched.
 
+### Updates
+
+The title bar shows the version you're running (`v0.6.1`). When Nirvash starts it asks GitHub whether a newer
+version is out; if so, an **Update to v…** button appears in the title bar and a banner says which version it is.
+Either opens that version's download page in your browser, and you install it yourself by replacing the `App` folder.
+Nothing is downloaded or installed for you. **Settings → Version** shows the version, has **Check now**, and can turn
+the startup check off. Offline, the check simply says nothing.
+
 ## Where things live
 
 | Folder | Holds |

@@ -55,6 +55,7 @@ class SettingsPage(QWidget):
         self.storage_panel: QFrame | None = None
         self.build()
         self.queue.changed.connect(self._queue_changed)
+        hub.updateInfo.connect(self._show_update)
 
     def build(self) -> None:
         clear_layout(self.root)
@@ -74,6 +75,7 @@ class SettingsPage(QWidget):
         right.addWidget(self._models_card())
         self.storage_panel = self._storage_card()
         right.addWidget(self.storage_panel)
+        right.addWidget(self._version_card())
         right.addWidget(self._reset_card())
         right.addStretch(1)
         cols.addLayout(left, 1)
@@ -563,6 +565,64 @@ class SettingsPage(QWidget):
                                                                 self._work_out_sizes()))
 
     # ---- resets ---------------------------------------------------------------------------------
+    def _version_card(self) -> QFrame:
+        from .. import VERSION
+        c, l = self._section("Version", "Updates come from GitHub; you download and install them yourself")
+        r = QHBoxLayout()
+        r.addWidget(label(f"Nirvash {VERSION}"))
+        self.upd_state = label("", "faint")
+        r.addWidget(self.upd_state, 1)
+        self.upd_check = button("Check now", "refresh")
+        self.upd_check.clicked.connect(self.check_updates)
+        r.addWidget(self.upd_check)
+        self.upd_get = button("Get the update", "download", "primary")
+        self.upd_get.clicked.connect(self._open_update)
+        self.upd_get.hide()
+        r.addWidget(self.upd_get)
+        l.addLayout(r)
+        self._toggle_row(l, "Check for a new version when Nirvash starts", "updates.check",
+                         "Asks GitHub which version is newest. Nothing is downloaded until you click Get the update.")
+        if getattr(self, "_last_update", None):
+            self._show_update(self._last_update)
+        return c
+
+    def check_updates(self) -> None:
+        from ..core import updates
+        self.upd_state.setText("Checking…")
+        self.upd_check.setEnabled(False)
+
+        def failed(err: str):
+            try:
+                self.upd_check.setEnabled(True)
+                self.upd_state.setText(f"Couldn't check: {str(err).splitlines()[-1] if err else 'no answer'}")
+            except RuntimeError:
+                pass
+        workers.run_bg(updates.check, done=lambda info: hub.updateInfo.emit(info), failed=failed)
+
+    def _show_update(self, info: dict) -> None:
+        import time
+        self._last_update = info
+        try:
+            self.upd_check.setEnabled(True)
+            when = time.strftime("%H:%M", time.localtime(info.get("checked", time.time())))
+            if info.get("newer"):
+                self.upd_state.setText(f"Version {info['latest']} is out" +
+                                       (f" ({info['published']})" if info.get("published") else ""))
+                self.upd_state.setStyleSheet(f"color: {C['acc']};")
+                self.upd_get.setText(f"Get v{info['latest']}")
+                self.upd_get.show()
+            else:
+                self.upd_state.setText(f"Up to date (checked at {when})")
+                self.upd_state.setStyleSheet("")
+                self.upd_get.hide()
+        except RuntimeError:  # the card was rebuilt
+            pass
+
+    def _open_update(self) -> None:
+        w = self.window()
+        if hasattr(w, "open_update"):
+            w.open_update()
+
     def _reset_card(self) -> QFrame:
         c, l = self._section("Reset", "One part at a time; each asks first and says what stays")
         nv, ns = get_db().ignore_counts()

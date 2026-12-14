@@ -45,3 +45,6 @@ audio samples sent to the song lookup services the owner has turned on.
 
 Every version gets a numbered release (`v0.2.0` …) built and tested on GitHub Actions. The newest is always at
 https://github.com/Sezekai/nirvash/releases/latest/download/Nirvash.zip
+
+The app checks https://api.github.com/repos/Sezekai/nirvash/releases/latest at startup (Settings → Version can turn
+that off) and offers an **Update to v…** button that opens the release page; installing stays manual.

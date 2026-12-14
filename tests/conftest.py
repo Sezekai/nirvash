@@ -3,6 +3,9 @@ passed (the same reason the app itself exits with nirvash.app._quick_exit)."""
 import os
 import sys
 
+# tests never ask GitHub for a newer version at startup (tests/test_updates.py checks it with a stand-in)
+os.environ.setdefault("NIRVASH_NO_UPDATE_CHECK", "1")
+
 _status = {"code": 0}
 
 
