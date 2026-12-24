@@ -186,15 +186,20 @@ def _listen(window) -> object:
         window.raise_()
         window.activateWindow()
 
-    def handle(c) -> None:
-        data = bytes(c.readAll())
-        if not data:
+    def handle(c, hung_up: bool = False) -> None:
+        try:
+            if c.property("handled"):
+                return
+            data = bytes(c.readAll())
+        except RuntimeError:        # already gone
             return
+        if not data and not hung_up:
+            return                  # wait for it (or for the hang-up)
         c.setProperty("handled", True)
         if b"quit" in data:
-            c.disconnectFromServer()
             window.quit_now()
-        else:                       # "show" from a second start
+            c.disconnectFromServer()
+        else:                       # "show" from a second start; a bare connection means the same
             show()
 
     def connected():
@@ -202,7 +207,8 @@ def _listen(window) -> object:
         if c is None:
             return
         c.readyRead.connect(lambda c=c: handle(c))
-        c.disconnected.connect(c.deleteLater)
+        # Windows can report the hang-up before the bytes: read what's left then
+        c.disconnected.connect(lambda c=c: (handle(c, hung_up=True), c.deleteLater()))
         if c.bytesAvailable():
             handle(c)
 
