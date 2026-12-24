@@ -96,15 +96,30 @@ jobs:
         run: |
           $ver = (Select-String -Path nirvash/__init__.py -Pattern 'VERSION = "(.+)"').Matches[0].Groups[1].Value
           "version=$ver" >> $env:GITHUB_OUTPUT
+          $zip = "Nirvash-v$ver-windows.zip"
+          "zip=$zip" >> $env:GITHUB_OUTPUT
           New-Item -ItemType Directory -Force out/Nirvash | Out-Null
-          Copy-Item -Recurse dist/App out/Nirvash/App
+          $pkg = "out\Nirvash\App"
+          Copy-Item -Recurse dist/App $pkg
           Copy-Item README.md out/Nirvash/README.txt
-          Compress-Archive -Path out/Nirvash -DestinationPath "Nirvash.zip" -CompressionLevel Optimal
-          Get-Item "Nirvash.zip" | Select-Object Name, Length
+          # in-app and Tether updates (app-standards updates kit 1): the swap script and app-info.json go in App\
+          Copy-Item "tools\updates\apply-update.ps1" $pkg
+          $info = [ordered]@{ schema = 1; id = "nirvash"; name = "Nirvash"; version = $ver; repo = "Sezekai/nirvash"; exe = "Nirvash.exe";
+            quitArg = "--quit"; windowsAsset = "-windows.zip"; androidAsset = ""; androidPackage = ""; processNames = @() }
+          [IO.File]::WriteAllText((Join-Path $pkg "app-info.json"), ($info | ConvertTo-Json))
+          Get-Content (Join-Path $pkg "app-info.json")
+          Compress-Archive -Path out/Nirvash -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Select-Object Name, Length
+
+      # Nothing is published unless updating from an older copy works and --quit closes a running one.
+      - name: Test updating from inside the app, and --quit
+        timeout-minutes: 15
+        shell: pwsh
+        run: ./tools/updates/test-update.ps1 -Package "out\Nirvash" -Zip "${{ steps.pkg.outputs.zip }}" -Version "${{ steps.pkg.outputs.version }}" -Exe "Nirvash.exe" -Prefix "NIRVASH"
 
       # Numbered releases (STANDARDS.md): each version gets its own tag and release, kept for going back.
       # Pushing again without a new version replaces that version's zip. The newest is always at
-      # https://github.com/Sezekai/nirvash/releases/latest/download/Nirvash.zip
+      # https://github.com/Sezekai/nirvash/releases/latest (Nirvash-v<version>-windows.zip)
       - name: Tag this version
         if: github.event_name != 'release'
         shell: pwsh
@@ -123,9 +138,10 @@ jobs:
           name: Nirvash ${{ steps.pkg.outputs.version }}
           body: |
             Nirvash ${{ steps.pkg.outputs.version }} (build ${{ github.run_number }}, ${{ github.sha }}).
-            Extract `Nirvash.zip` into `E:\Pictures` so the program sits at `E:\Pictures\Nirvash\App\Nirvash.exe`.
+            ${{ steps.pkg.outputs.version == '0.7.0' && '**This is the last version you need to install by hand.** From now on, press Update in Nirvash (Settings > About) or in Tether.' || 'To update: press Update in Nirvash (Settings > About) or in Tether.' }}
+            By hand: extract `${{ steps.pkg.outputs.zip }}` into `E:\Pictures` so the program sits at `E:\Pictures\Nirvash\App\Nirvash.exe`.
             Your settings, library and models are kept: they live outside the App folder.
-          files: Nirvash.zip
+          files: ${{ steps.pkg.outputs.zip }}
           overwrite_files: true
           make_latest: true
 
@@ -134,4 +150,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.release.tag_name }}
-          files: Nirvash.zip
+          files: ${{ steps.pkg.outputs.zip }}

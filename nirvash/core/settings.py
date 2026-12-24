@@ -50,7 +50,8 @@ DEFAULTS: dict[str, Any] = {
         "lyrics": True,
     },
     "updates": {
-        "check": True,              # ask GitHub for a newer version at startup
+        "check": True,              # ask GitHub for a newer version at startup and twice a day
+        "last_version": "",         # the version that ran last time ("Updated to X")
     },
     "level": {
         "auto": True,               # even out songs that are much louder or quieter than the rest

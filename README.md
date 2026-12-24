@@ -68,22 +68,32 @@ A simple, lossless-first video tool.
   - **Export** next to the first video as `<name>_edited.mp4` (never overwriting). Only trims, turns and joins of matching videos are copied without re-encoding; anything that changes the picture is re-encoded once at high quality (x264, or NVENC with "Export faster").
   - Edits are saved as you go and come back when you open the video again (Recent ▾). Ctrl+Z / Ctrl+Y undo and redo.
 
-## Install
+## Install and update
 
-1. Download `Nirvash.zip` from the newest numbered release: https://github.com/Sezekai/nirvash/releases/latest/download/Nirvash.zip (older versions stay under **Releases**).
+1. Download `Nirvash-v<version>-windows.zip` from the newest release: https://github.com/Sezekai/nirvash/releases/latest (older versions stay under **Releases**).
 2. Extract so the program sits at `E:\Pictures\Nirvash\App\Nirvash.exe`.
 3. Run `Nirvash.exe`. On first start it offers to download the audio tagger model (~350 MB) into `E:\Pictures\Nirvash\Models`.
    CLIP is read from Collection Sorter's copy (`%LOCALAPPDATA%\Collection Sorter\models\clip`); if that's ever gone, Nirvash offers to download its own.
 
-Updating = replace the `App` folder. Nothing else is touched.
+**Updating: press Update.** A few seconds after start-up (and twice a day while it's open) Nirvash asks GitHub for a
+newer version. When there is one, a banner and an **Update to X** chip in the status bar say so, and
+**Settings → About** has the version, **Check for updates** and **Update to X**.
 
-### Updates
+- Update shows the version, its size and what's new, then downloads as a job in the queue: bar, percentage,
+  MB done of MB total, speed, time elapsed and time left, and **Stop**.
+- The download is checked (exact size, GitHub's SHA-256 fingerprint, every file unzips, and its `app-info.json` says
+  the version asked for) before anything changes.
+- Then **Restart now** or **When I quit**. Nirvash closes properly (running jobs stop the normal way, finished work is
+  kept), the new version goes in place of the `App` folder, and it opens again with "Updated to X". If anything
+  goes wrong the old version is put back, and Nirvash says why the next time it opens.
+- **Tether** can do the same from the phone ("Update: X" on Nirvash's tile).
+- Only the `App` folder is replaced; your library, settings and models live outside it. `update.log` beside the
+  App folder (in `.update`) records each update.
 
-The title bar shows the version you're running (`v0.6.1`). When Nirvash starts it asks GitHub whether a newer
-version is out; if so, an **Update to v…** button appears in the title bar and a banner says which version it is.
-Either opens that version's download page in your browser, and you install it yourself by replacing the `App` folder.
-Nothing is downloaded or installed for you. **Settings → Version** shows the version, has **Check now**, and can turn
-the startup check off. Offline, the check simply says nothing.
+By hand: replace the `App` folder with the one from the new zip. Nothing else is touched.
+
+`Nirvash.exe --quit` asks a running Nirvash to close properly (it never opens a window), which is what Tether and the
+updater use.
 
 ## Where things live
 

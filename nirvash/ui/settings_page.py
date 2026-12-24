@@ -567,61 +567,76 @@ class SettingsPage(QWidget):
     # ---- resets ---------------------------------------------------------------------------------
     def _version_card(self) -> QFrame:
         from .. import VERSION
-        c, l = self._section("Version", "Updates come from GitHub; you download and install them yourself")
+        c, l = self._section("About", "Updates come from GitHub: Nirvash downloads, checks and installs them for you")
         r = QHBoxLayout()
         r.addWidget(label(f"Nirvash {VERSION}"))
-        self.upd_state = label("", "faint")
+        self.upd_state = ElidedLabel("")
+        self.upd_state.setObjectName("faint")
         r.addWidget(self.upd_state, 1)
-        self.upd_check = button("Check now", "refresh")
+        self.upd_check = button("Check for updates", "refresh")
         self.upd_check.clicked.connect(self.check_updates)
         r.addWidget(self.upd_check)
-        self.upd_get = button("Get the update", "download", "primary")
-        self.upd_get.clicked.connect(self._open_update)
+        self.upd_get = button("Update", "download", "primary")
+        self.upd_get.clicked.connect(self._get_update)
         self.upd_get.hide()
         r.addWidget(self.upd_get)
         l.addLayout(r)
-        self._toggle_row(l, "Check for a new version when Nirvash starts", "updates.check",
-                         "Asks GitHub which version is newest. Nothing is downloaded until you click Get the update.")
-        if getattr(self, "_last_update", None):
-            self._show_update(self._last_update)
+        self._toggle_row(l, "Check for a new version when Nirvash starts (and twice a day while it's open)",
+                         "updates.check", "Asks GitHub which version is newest. Nothing is downloaded until you "
+                         "press Update.")
+        l.addWidget(label("Updating replaces only the App folder; your library, settings and models stay. "
+                          "By hand: extract the new zip over the old App folder.", "faint", wrap=True))
+        self._show_update(self._ctl().info() if self._ctl() else {})
         return c
 
-    def check_updates(self) -> None:
-        from ..core import updates
-        self.upd_state.setText("Checking…")
-        self.upd_check.setEnabled(False)
+    def _ctl(self):
+        return getattr(self.window(), "updates", None)
 
-        def failed(err: str):
-            try:
-                self.upd_check.setEnabled(True)
-                self.upd_state.setText(f"Couldn't check: {str(err).splitlines()[-1] if err else 'no answer'}")
-            except RuntimeError:
-                pass
-        workers.run_bg(updates.check, done=lambda info: hub.updateInfo.emit(info), failed=failed)
+    def check_updates(self) -> None:
+        ctl = self._ctl()
+        if ctl is not None:
+            self.upd_state.setText("Checking…")
+            ctl.check(quiet=False)
 
     def _show_update(self, info: dict) -> None:
         import time
-        self._last_update = info
         try:
-            self.upd_check.setEnabled(True)
-            when = time.strftime("%H:%M", time.localtime(info.get("checked", time.time())))
-            if info.get("newer"):
-                self.upd_state.setText(f"Version {info['latest']} is out" +
-                                       (f" ({info['published']})" if info.get("published") else ""))
-                self.upd_state.setStyleSheet(f"color: {C['acc']};")
-                self.upd_get.setText(f"Get v{info['latest']}")
+            state = info.get("state", "idle")
+            when = time.strftime("%H:%M", time.localtime(info["checked"])) if info.get("checked") else ""
+            self.upd_check.setEnabled(state not in ("checking", "downloading"))
+            self.upd_state.setStyleSheet("")
+            self.upd_get.hide()
+            if state == "checking":
+                self.upd_state.setText("Checking…")
+            elif state == "downloading":
+                self.upd_state.setText(f"Downloading {info.get('latest')}: the status bar shows how far it's got")
+            elif state == "ready":
+                self.upd_state.setText(f"{info.get('latest')} is downloaded and checked")
+                self.upd_get.setText("Restart now")
                 self.upd_get.show()
-            else:
+            elif info.get("newer"):
+                mb = (info.get("size") or 0) / 1e6
+                self.upd_state.setText(f"Version {info['latest']} is out" + (f" ({mb:.0f} MB)" if mb else ""))
+                self.upd_state.setStyleSheet(f"color: {C['acc']};")
+                self.upd_get.setText(f"Update to {info['latest']}")
+                self.upd_get.show()
+            elif info.get("error"):
+                self.upd_state.setText(f"Couldn't check: {info['error']}")
+            elif when:
                 self.upd_state.setText(f"Up to date (checked at {when})")
-                self.upd_state.setStyleSheet("")
-                self.upd_get.hide()
-        except RuntimeError:  # the card was rebuilt
+            else:
+                self.upd_state.setText("")
+        except (RuntimeError, AttributeError):  # the card was rebuilt or isn't built yet
             pass
 
-    def _open_update(self) -> None:
-        w = self.window()
-        if hasattr(w, "open_update"):
-            w.open_update()
+    def _get_update(self) -> None:
+        ctl = self._ctl()
+        if ctl is None:
+            return
+        if ctl.state == "ready":
+            ctl.restart_now()
+        else:
+            ctl.ask_download()
 
     def _reset_card(self) -> QFrame:
         c, l = self._section("Reset", "One part at a time; each asks first and says what stays")

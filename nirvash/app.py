@@ -76,6 +76,65 @@ def selftest(out: str) -> int:
     return 1 if any(v.startswith("FAIL") for v in res.values()) else 0
 
 
+def selftest_update() -> int:
+    """CI only (tools/updates/test-update.ps1): pretend to be NIRVASH_PRETEND_VERSION, read releases from
+    NIRVASH_UPDATE_API, download, check and install this release, restarting with --selftest-update-done.
+    Exit 0, or 2 / 3 / 4 when checking / downloading / installing fails."""
+    from .core import log as _log
+    from .ui.update_ui import make_updater
+    log = _log.setup()
+    upd = make_updater(os.environ.get("NIRVASH_PRETEND_VERSION", "0.0.1"))
+    try:
+        r = upd.check()
+        if not r.newer:
+            log.error("update selftest: %s isn't newer", r.version)
+            return 2
+    except Exception as e:
+        log.error("update selftest: check failed: %s", e)
+        return 2
+    try:
+        upd.download(r, progress=lambda got, total: None)
+    except Exception as e:
+        log.error("update selftest: download failed: %s", e)
+        return 3
+    try:
+        upd.install(restart=True, restart_args="--selftest-update-done")
+    except Exception as e:
+        log.error("update selftest: install failed: %s", e)
+        return 4
+    log.info("update selftest: install started")
+    return 0
+
+
+def selftest_update_done() -> int:
+    """CI only: the new version started after the swap."""
+    from . import VERSION
+    from .core import paths
+    (paths.ensure(paths.data_dir() / "logs") / "update-selftest.txt").write_text(f"UPDATED {VERSION}\n", "utf-8")
+    return 0
+
+
+def _send_quit() -> int:
+    """'Nirvash.exe --quit': ask the open copy to close properly (Tether, the updater). Never opens a window;
+    with nothing running it just exits."""
+    import getpass
+
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtNetwork import QLocalSocket
+    app = QCoreApplication.instance() or QCoreApplication(sys.argv)  # noqa: F841
+    sock = QLocalSocket()
+    sock.connectToServer(f"{SERVER}-{getpass.getuser()}")
+    if not sock.waitForConnected(800):
+        return 0
+    sock.write(b"quit")
+    sock.flush()
+    sock.waitForBytesWritten(1000)
+    # the open copy hangs up once it has started closing
+    if sock.state() == QLocalSocket.ConnectedState:
+        sock.waitForDisconnected(15000)
+    return 0
+
+
 def _crash_log() -> None:
     """Write native crashes (which skip Python's error handling) to logs/crash.log."""
     from .core import crashlog, paths
@@ -120,21 +179,44 @@ def _listen(window) -> object:
     server = QLocalServer()
     server.listen(name)
 
-    def wake():
-        c = server.nextPendingConnection()
-        if c is not None:
-            c.readyRead.connect(lambda: c.readAll())
+    def show():
         if window.isMinimized():
             window.showNormal()
         window.show()
         window.raise_()
         window.activateWindow()
 
-    server.newConnection.connect(wake)
+    def handle(c) -> None:
+        data = bytes(c.readAll())
+        if not data:
+            return
+        c.setProperty("handled", True)
+        if b"quit" in data:
+            c.disconnectFromServer()
+            window.quit_now()
+        else:                       # "show" from a second start
+            show()
+
+    def connected():
+        c = server.nextPendingConnection()
+        if c is None:
+            return
+        c.readyRead.connect(lambda c=c: handle(c))
+        c.disconnected.connect(c.deleteLater)
+        if c.bytesAvailable():
+            handle(c)
+
+    server.newConnection.connect(connected)
     return server
 
 
 def main() -> int:
+    if "--selftest-update-done" in sys.argv:
+        return selftest_update_done()
+    if "--selftest-update" in sys.argv:
+        return selftest_update()
+    if "--quit" in sys.argv:
+        return _send_quit()
     if "--selftest" in sys.argv:
         i = sys.argv.index("--selftest")
         return selftest(sys.argv[i + 1] if len(sys.argv) > i + 1 else "selftest.json")

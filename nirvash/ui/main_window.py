@@ -1,8 +1,6 @@
 """Main window: our own title bar, the rail, the pages, the log drawer, the status bar, toasts and the keys."""
 from __future__ import annotations
 
-import os
-
 from PySide6.QtCore import QByteArray, QEvent, QObject, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QColor, QKeySequence, QLinearGradient, QPainter, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
@@ -125,7 +123,7 @@ class TitleBar(QWidget):
         self.version = QLabel(f"v{VERSION}")
         self.version.setObjectName("faint")
         self.version.setStyleSheet("font-size: 11px;")
-        self.version.setToolTip(f"{APP_NAME} {VERSION}. Checks for updates are in Settings > Version")
+        self.version.setToolTip(f"{APP_NAME} {VERSION}. Updates are in Settings > About")
         lay.addWidget(self.version)
         self.screen = label("", "faint")
         self.screen.setStyleSheet("font-size: 12px;")
@@ -134,11 +132,6 @@ class TitleBar(QWidget):
         self.pills = QHBoxLayout()
         self.pills.setSpacing(6)
         lay.addLayout(self.pills)
-        self.update_btn = button("Update", "download", "primary")
-        self.update_btn.setFixedHeight(24)
-        self.update_btn.setStyleSheet("padding: 0 10px; font-size: 12px;")
-        self.update_btn.hide()
-        lay.addWidget(self.update_btn)
         lay.addSpacing(8)
         self.btns = []
         for name_, tip, fn in (("win_min", "Minimise", win.showMinimized), ("win_max", "Maximise", self._max),
@@ -386,12 +379,19 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(400, self._check_banners)
         QTimer.singleShot(900, self._check_models)
         QTimer.singleShot(2500, self._ask_level)
-        self._update: dict = {}
-        self._update_banner = False
-        self.title_bar.update_btn.clicked.connect(self.open_update)
-        hub.updateInfo.connect(self._update_info)
-        if self.s.get("updates.check", True) and not os.environ.get("NIRVASH_NO_UPDATE_CHECK"):
-            QTimer.singleShot(3000, self.check_updates)
+        # updates from inside the app (app-standards updates kit 1): a chip in the status bar, Settings > About
+        from .update_ui import UpdateController
+        self._closing_for = ""                 # "update" / "quit": close without asking again
+        self.updates = UpdateController(self)
+        self.update_chip = button("", "download", "primary")
+        self.update_chip.setFixedHeight(24)
+        self.update_chip.setStyleSheet("padding: 0 10px; font-size: 12px;")
+        self.update_chip.hide()
+        self.update_chip.clicked.connect(self.updates.ask_download)
+        sl = self.status.layout()
+        sl.insertWidget(sl.indexOf(self.status.log_btn), self.update_chip)
+        self.updates.changed.connect(self._sync_update_chip)
+        self.updates.start()
         self.queue.finishedJob.connect(self._job_finished)
 
     # ---- window frame -------------------------------------------------------------
@@ -606,40 +606,41 @@ class MainWindow(QMainWindow):
         self.close()
 
     # ---- updates ----------------------------------------------------------------------------------
-    def check_updates(self) -> None:
-        """Quietly ask GitHub for a newer version (startup). Being offline just means no answer."""
-        from ..core import updates
-        from . import workers
-        def failed(err: str) -> None:
-            _log.get("updates").info("Update check failed: %s", str(err).splitlines()[-1] if err else "no answer")
-        workers.run_bg(updates.check, done=lambda info: hub.updateInfo.emit(info), failed=failed)
+    def _sync_update_chip(self) -> None:
+        t = self.updates.chip_text()
+        self.update_chip.setText(t)
+        self.update_chip.setToolTip("Downloads it, checks it, and restarts Nirvash into it. Your library, settings "
+                                    "and models are kept." if self.updates.state != "ready" else
+                                    "Downloaded and checked: click to restart into it now")
+        self.update_chip.setVisible(bool(t))
 
-    def _update_info(self, info: dict) -> None:
-        self._update = info
-        tb = self.title_bar
-        if not info.get("newer"):
-            tb.update_btn.hide()
+    def install_and_quit(self) -> None:
+        """Restart now: let running jobs stop the normal way, start the swap, then quit normally."""
+        others = self.queue.busy()
+        if others and not dialogs.ask(self, "Stop and restart?", f"{self.queue.current.name} is still running"
+                                      + (f", with {len(self.queue.waiting)} more queued" if self.queue.waiting else "")
+                                      + ". Finished work is kept.", "Stop and restart", "Keep working"):
             return
-        v = info["latest"]
-        tb.update_btn.setText(f"Update to v{v}")
-        tb.update_btn.setToolTip(f"Version {v} is out{' (' + info['published'] + ')' if info.get('published') else ''}"
-                                 f"; you have {info['current']}. Opens the download page.")
-        tb.update_btn.show()
-        if not self._update_banner and not self.banner.isVisible():
-            self._update_banner = True
-            self.show_banner("download", f"Nirvash {v} is out (you have {info['current']}). The download page "
-                             "opens in your browser; replace the App folder with the new one. Your library, "
-                             "settings and models are kept.",
-                             [("Not now", self.hide_banner), (f"Get v{v}", self.open_update)])
+        if others:
+            self.queue.stop_all()
+        if not self.updates.install(restart=True):
+            return
+        self.updates.install_on_quit = False
+        self._closing_for = "update"
+        self.close()
 
-    def open_update(self) -> None:
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
-        from ..core import updates
-        url = self._update.get("url") or f"{updates.RELEASES}/latest"
-        QDesktopServices.openUrl(QUrl(url))
-        if self._update_banner:
-            self.hide_banner()
+    def quit_now(self) -> None:
+        """'Nirvash.exe --quit' (Tether, the updater): close properly, the same as closing the window, without
+        asking. Open dialogs are cancelled and running jobs are stopped (finished work is kept)."""
+        from PySide6.QtWidgets import QApplication, QDialog
+        _log.get("app").info("Asked to quit (--quit)")
+        self._closing_for = "quit"
+        for w in QApplication.topLevelWidgets():
+            if isinstance(w, QDialog) and w.isVisible():
+                w.reject()
+        if self.keys_popup.isVisible():
+            self.keys_popup.hide()
+        QTimer.singleShot(0, self.close)
 
     # ---- evening out song volume ------------------------------------------------------------
     def _job_finished(self, qj) -> None:
@@ -700,7 +701,9 @@ class MainWindow(QMainWindow):
 
     # ---- closing --------------------------------------------------------------------------
     def closeEvent(self, e):
-        if self.queue.busy():
+        if self.queue.busy() and self._closing_for:
+            self.queue.stop_all()
+        elif self.queue.busy():
             if not dialogs.ask(self, "Stop and close?", f"{self.queue.current.name} is still running"
                                + (f", with {len(self.queue.waiting)} more queued" if self.queue.waiting else "")
                                + ". Finished work is kept.", "Stop and close", "Keep working"):
@@ -714,8 +717,13 @@ class MainWindow(QMainWindow):
                 p.player.shutdown()
             except Exception:
                 pass
+        if self.updates.install_on_quit and self._closing_for != "update":
+            self.updates.install(restart=False)      # "When I quit": the new version goes in as Nirvash closes
         safemode.clean_exit()
         super().closeEvent(e)
+        if self._closing_for:
+            from PySide6.QtWidgets import QApplication
+            QTimer.singleShot(0, QApplication.quit)  # also leaves a dialog's loop that was open
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
