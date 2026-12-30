@@ -379,7 +379,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(400, self._check_banners)
         QTimer.singleShot(900, self._check_models)
         QTimer.singleShot(2500, self._ask_level)
-        # updates from inside the app (app-standards updates kit 1): a chip in the status bar, Settings > About
+        # updates from inside the app (app-standards updates kit 1.2): a chip in the status bar, Settings > About
         from .update_ui import UpdateController
         self._closing_for = ""                 # "update" / "quit": close without asking again
         self.updates = UpdateController(self)
@@ -615,16 +615,18 @@ class MainWindow(QMainWindow):
         self.update_chip.setVisible(bool(t))
 
     def install_and_quit(self) -> None:
-        """Restart now: let running jobs stop the normal way, start the swap, then quit normally."""
+        """Restart now. Quit only if the install started (UPDATES.md): start the swap first; only then stop running
+        jobs the normal way and quit. If it can't start, the error is shown and Nirvash, its jobs and the
+        downloaded update stay as they were, ready to try again."""
         others = self.queue.busy()
         if others and not dialogs.ask(self, "Stop and restart?", f"{self.queue.current.name} is still running"
                                       + (f", with {len(self.queue.waiting)} more queued" if self.queue.waiting else "")
                                       + ". Finished work is kept.", "Stop and restart", "Keep working"):
             return
-        if others:
-            self.queue.stop_all()
         if not self.updates.install(restart=True):
             return
+        if self.queue.busy():
+            self.queue.stop_all()
         self.updates.install_on_quit = False
         self._closing_for = "update"
         self.close()
@@ -718,7 +720,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         if self.updates.install_on_quit and self._closing_for != "update":
-            self.updates.install(restart=False)      # "When I quit": the new version goes in as Nirvash closes
+            self.updates.install(restart=False, show_error=False)  # "When I quit": goes in as Nirvash closes
         safemode.clean_exit()
         super().closeEvent(e)
         if self._closing_for:

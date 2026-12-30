@@ -1,4 +1,4 @@
-"""Updating Nirvash from inside it (app-standards updates kit 1, see core/app_updater.py and UPDATES.md).
+"""Updating Nirvash from inside it (app-standards updates kit 1.2, see core/app_updater.py and UPDATES.md).
 
 Checks GitHub a few seconds after start-up and twice a day, asks before downloading (version, size, what's new),
 downloads as a queued job with the full progress display and Stop, then "Restart now" or "When I quit".
@@ -189,13 +189,18 @@ class UpdateController(QObject):
     def restart_now(self) -> None:
         self.win.install_and_quit()
 
-    def install(self, restart: bool) -> bool:
+    def install(self, restart: bool, show_error: bool = True) -> bool:
+        """Start the swap. On a failure the error goes to the log (and is shown unless Nirvash is closing anyway),
+        and the downloaded update stays ready to try again."""
         try:
             self.upd.install(restart=restart)
             return True
         except Exception as e:
             log.error("Couldn't start the update: %s", e)
-            dialogs.info(self.win, "The update couldn't start", f"{e}\n\nNothing was changed.")
+            if show_error:
+                dialogs.info(self.win, "The update couldn't start",
+                             f"{e}\n\nNothing was changed. Nirvash and its jobs carry on, and the update is still "
+                             "ready: press the chip in the status bar to try again.")
             return False
 
     # ---- what the chip and Settings show -------------------------------------------------------

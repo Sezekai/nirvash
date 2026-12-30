@@ -1,4 +1,4 @@
-"""app_updater.py: updates the app from inside it (Windows). Kit 1, see updates/UPDATES.md.
+"""app_updater.py: updates the app from inside it (Windows). Kit 1.1, see updates/UPDATES.md.
 
 Copy this file into the app unchanged; everything app-specific goes in Config. It needs only the standard
 library, plus `truststore` and `certifi` in requirements.txt (certificate checks the way Windows does them,
@@ -51,7 +51,7 @@ class Release:
     url: str = ""
     size: int = 0
     sha256: str = ""
-    newer: bool = False
+    newer: bool = False  # newer than this copy, and its Windows file is there to download
 
 
 @dataclass
@@ -147,6 +147,7 @@ class Updater:
         self.cfg = cfg
         self.ready_version: Optional[str] = None
         self.progress = Progress()
+        self.busy = False  # downloading, checking or unpacking
 
     # ---- where things are ----
     @staticmethod
@@ -194,7 +195,9 @@ class Updater:
                     asset=str((asset or {}).get("name", "")), url=str((asset or {}).get("browser_download_url", "")),
                     size=int((asset or {}).get("size") or 0),
                     sha256=digest[7:].lower() if digest.startswith("sha256:") else "")
-        r.newer = newer(r.version, self.cfg.current)
+        r.newer = bool(r.url) and newer(r.version, self.cfg.current)
+        if not r.url and newer(r.version, self.cfg.current):
+            self.cfg.log(f"{self.cfg.app_name} {r.version} is out, but its Windows file isn't there yet.")
         self.cfg.log(f"Newest {self.cfg.app_name}: {r.version or 'unknown'} (this is {self.cfg.current}).")
         return r
 
@@ -206,6 +209,14 @@ class Updater:
             raise UpdateError(why)
         if not r.url:
             raise UpdateError(f"Release {r.version} has no Windows download.")
+        self.busy = True
+        self.ready_version = None
+        try:
+            return self._download(r, progress, cancelled)
+        finally:
+            self.busy = False
+
+    def _download(self, r: Release, progress, cancelled) -> Path:
         if self.work.exists():
             shutil.rmtree(self.work, ignore_errors=True)  # the app's own working folder from an earlier try
         self.work.mkdir(parents=True)
@@ -316,14 +327,15 @@ class Updater:
     # ---- after start-up ----
     def finish_on_start(self):
         """Call about a minute after start-up. Removes App.old / App.failed and the .update folder (keeping
-        update.log) and returns (ok, message) for the last update started from here, or None."""
+        update.log) and returns (ok, message) for the last update started from here, or None. Leaves .update
+        alone while an update is downloading or waiting to be installed: it's tidied next time instead."""
         if not self.frozen():
             return None
         app = self.app_folder.name
         for d in self.app_folder.parent.iterdir():
             if d.is_dir() and (d.name == f"{app}.old" or d.name.startswith(f"{app}.old-") or d.name == f"{app}.failed"):
                 shutil.rmtree(d, ignore_errors=True)  # old program files, kept until now in case they were needed
-        if not self.work.exists():
+        if self.busy or self.ready_version or not self.work.exists():
             return None
         out = None
         res = self.work / "result.json"

@@ -45,6 +45,6 @@ audio samples sent to the song lookup services the owner has turned on.
 
 Every version gets a numbered release (`v0.2.0` …) built and tested on GitHub Actions, with
 `Nirvash-v<version>-windows.zip` (holding `Nirvash\App\`) at https://github.com/Sezekai/nirvash/releases/latest.
-Updates follow app-standards `updates/UPDATES.md` (kit 1) with no exceptions: `nirvash/core/app_updater.py`,
-`tools/updates/apply-update.ps1` and `tools/updates/test-update.ps1` are the kit's files, unchanged. `app-info.json`
+Updates follow app-standards `updates/UPDATES.md` (kit 1.2) with no exceptions: `nirvash/core/app_updater.py`,
+`tools/updates/apply-update.ps1` and `tools/updates/test-update.ps1` are the kit's files, unchanged (the Python updater is the kit's 1.1 file; 1.2 changed only Electron's; the two scripts are still kit 1). "Restart now" quits only once the install has started. `app-info.json`
 has empty `androidAsset` / `androidPackage` (no phone version). The CI update test runs before every publish.

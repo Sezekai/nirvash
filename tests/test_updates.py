@@ -1,4 +1,4 @@
-"""In-app updates (app-standards updates kit 1): the chip, banner and Settings > About, the download as a queued job,
+"""In-app updates (app-standards updates kit 1.2): the chip, banner and Settings > About, the download as a queued job,
 Restart now / When I quit, "Updated to X", --quit and the CI hooks. The swap itself is tested end to end on Windows
 by tools/updates/test-update.ps1."""
 from __future__ import annotations
@@ -166,3 +166,78 @@ def test_quit_with_nothing_running_and_selftest_done(tmp_path):
     r = subprocess.run([sys.executable, str(ROOT / "run.py"), "--selftest-update"], cwd=ROOT, timeout=60,
                        env=dict(e, NIRVASH_UPDATE_API="http://127.0.0.1:9/none.json"))
     assert r.returncode == 2
+
+
+def test_restart_quits_only_if_the_install_started(app, env, monkeypatch, caplog):
+    """UPDATES.md 'Quit only if the install started': a failed install shows its error and leaves Nirvash, its
+    running job and the downloaded update as they were; a working one stops the job only after it has started."""
+    import threading
+
+    from nirvash.core.app_updater import UpdateError
+    from nirvash.ui import dialogs
+    from nirvash.ui.main_window import MainWindow
+    os.environ["NIRVASH_AUTO_DIALOGS"] = "accept"
+    shown = []
+    real_info = dialogs.info
+    monkeypatch.setattr(dialogs, "info", lambda parent, title, text, *a, **k: (shown.append((title, text)),
+                                                                                real_info(parent, title, text, *a, **k)))
+    try:
+        w = MainWindow()
+        w.identify.stop()
+        w.show()
+        ctl = w.updates
+        ctl.release, ctl.state, ctl.upd.ready_version = _release(), "ready", "99.0.0"
+        ctl.changed.emit()
+        go = threading.Event()
+
+        def long_job(ctx):
+            while not ctx.cancel.is_set() and not go.is_set():
+                time.sleep(0.02)
+        w.queue.add("A long job", long_job)
+        assert wait_for(app, lambda: w.queue.busy(), 5)
+        order = []
+
+        def failing(restart=True, restart_args=""):
+            order.append(("install", w.queue.busy()))
+            raise UpdateError("The swap script couldn't start: access is denied.")
+        monkeypatch.setattr(ctl.upd, "install", failing)
+        ctl.restart_now()
+        app.processEvents()
+        assert order == [("install", True)]                 # tried with the job still running
+        assert shown and "access is denied" in shown[-1][1]
+        assert w.isVisible() and not w._closing_for
+        assert w.queue.busy() and w.queue.current.name == "A long job"
+        assert ctl.state == "ready" and ctl.upd.ready_version == "99.0.0" and "Restart" in w.update_chip.text()
+        # it works the second time: the install starts first, then the job is stopped and Nirvash quits
+        monkeypatch.setattr(ctl.upd, "install", lambda restart=True, restart_args="": order.append(("install",
+                                                                                                    w.queue.busy())))
+        ctl.restart_now()
+        assert order[-1] == ("install", True)
+        assert w._closing_for == "update"
+        assert wait_for(app, lambda: not w.isVisible() and not w.queue.busy(), 5)
+        go.set()
+    finally:
+        os.environ.pop("NIRVASH_AUTO_DIALOGS", None)
+
+
+def test_when_i_quit_failure_is_logged_not_shown(app, env, monkeypatch, caplog):
+    import logging
+
+    from nirvash.core.app_updater import UpdateError
+    from nirvash.ui import dialogs
+    from nirvash.ui.main_window import MainWindow
+    shown = []
+    monkeypatch.setattr(dialogs, "info", lambda *a, **k: shown.append(a))
+    w = MainWindow()
+    w.identify.stop()
+    w.show()
+    ctl = w.updates
+    ctl.state, ctl.upd.ready_version, ctl.install_on_quit = "ready", "99.0.0", True
+
+    def failing(restart=True, restart_args=""):
+        raise UpdateError("No room on the drive.")
+    monkeypatch.setattr(ctl.upd, "install", failing)
+    with caplog.at_level(logging.ERROR):
+        w.close()
+    assert not w.isVisible() and not shown
+    assert any("No room on the drive" in r.getMessage() for r in caplog.records)

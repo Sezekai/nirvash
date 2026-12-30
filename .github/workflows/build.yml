@@ -102,7 +102,7 @@ jobs:
           $pkg = "out\Nirvash\App"
           Copy-Item -Recurse dist/App $pkg
           Copy-Item README.md out/Nirvash/README.txt
-          # in-app and Tether updates (app-standards updates kit 1): the swap script and app-info.json go in App\
+          # in-app and Tether updates (app-standards updates kit 1.2): the swap script and app-info.json go in App\
           Copy-Item "tools\updates\apply-update.ps1" $pkg
           $info = [ordered]@{ schema = 1; id = "nirvash"; name = "Nirvash"; version = $ver; repo = "Sezekai/nirvash"; exe = "Nirvash.exe";
             quitArg = "--quit"; windowsAsset = "-windows.zip"; androidAsset = ""; androidPackage = ""; processNames = @() }
